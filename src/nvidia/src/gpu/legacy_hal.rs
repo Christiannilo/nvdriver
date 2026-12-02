@@ -1387,6 +1387,44 @@ pub mod pre_gsp_boot {
         }
     }
 
+    /// GM206 engine → runlist, recorded from stock 580.159.04 on silicon (GTX 960,
+    /// `10de:1401`), served by `LiveEngine::engine_runlist` for this chip instead of the
+    /// GV100 table.
+    ///
+    /// Provenance, nothing inferred: the raw PTOP device-info table of this card
+    /// (`0x22700`, all 64 words; dump `target/rv1202-ptop64-cuinit.log`, parsed into
+    /// `target/ptop64-gm206.json`) decoded with the chain layout of `_nv027760rm`,
+    /// verified field-for-field against its disassembly: ENUM word bits `[29:26]` = fifo
+    /// tag, `[24:21]` = runlist, `[13:9]` = reset bit, `[18:15]` = interrupt bit;
+    /// DEVICE_TYPE word = `word >> 2`; DATA word `[29:26]` = instance, `[9:3]` = MMU fault
+    /// id — the same semantics `crate::mmu::engine_discovery` implements for GV100.
+    /// `device_type` → descriptor comes from the GM20x class map `_nv031278rm`
+    /// (`.rodata 0x5c7d6a0`: `[0]`=GR, `[1..=3]`=CE0..CE2, `[13]`=SEC2, `[14]`=NVENC0,
+    /// `[16]`=NVDEC) — **not** the GV100 map `_nv031279rm` exported as
+    /// `DEVICE_CLASS_MAP` (CE at index 19); both maps are selected by `_nv005980rm`.
+    /// descriptor → NV2080 engine type is the shared `_nv031280rm` table (`RM_TYPES`),
+    /// cross-checked against the recorded `NV2080_CTRL_CMD_GPU_GET_ENGINES_V2` reply
+    /// (`target/gm206-engines-stock.txt`: `[0x1, 0x9, 0xa, 0xb, 0x13, 0x1b, 0x22, 0x26]`).
+    ///
+    /// Runlists on this card: GR0 and CE2 share runlist 0 — which is exactly why stock's
+    /// `kfifoRunlistSetId_GM107` accepts the `0xb0b5` copy object on a channel already
+    /// fixed to runlist 0 while the GV100 table answered 6 and rejected it with `0x40`.
+    /// CE0=4, CE1=5, NVDEC0=1, SEC2=3, NVENC0=2; `0x22` (in the engines reply) has no
+    /// PTOP row. The PBDMA masks at `0x2390` were not captured — they read back
+    /// `0xbad0da00` this early in bring-up, and they only route runlist → PBDMA, which
+    /// runlist routing does not need.
+    pub const fn gm206_engine_runlist(engine: u32) -> Option<u32> {
+        match engine {
+            1 | 0xb => Some(0), // GR0, CE2 (shared runlist, recorded)
+            0x9 => Some(4),     // CE0
+            0xa => Some(5),     // CE1
+            0x13 => Some(1),    // NVDEC0
+            0x1b => Some(2),    // NVENC0
+            0x26 => Some(3),    // SEC2
+            _ => None,
+        }
+    }
+
     /// Exact `OBJPMU` reset (`_nv006032rm +0x78`):
     /// - `GM107..GP100` (`_nv052249rm`): returns `NvStatus(0x56)` (no `0x10a3c0` PRI reset).
     /// - `GP102..GP108` (`_nv052252rm`): writes `0x10a3c0 = hold_reset ? 1 : 0` followed by

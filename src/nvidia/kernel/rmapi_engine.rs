@@ -16,7 +16,7 @@ use nv_rs_core::gpu::gv100_irq_service::{
 use nv_rs_core::gpu::legacy_hal::{
     self,
     chip::{ChipId, ChipProfile as LegacyChipProfile},
-    fifo as legacy_fifo, mmu_v1, mmu_v2_pascal, MmioOp,
+    fifo as legacy_fifo, mmu_v1, mmu_v2_pascal, pre_gsp_boot, MmioOp,
 };
 use nv_rs_core::gpu::rc_recovery::{
     KernelMigManager, MigComputeInstance, MigGiProfile, MigGpuInstance,
@@ -3308,6 +3308,9 @@ impl Engine for LiveEngine {
     }
 
     fn engine_runlist(&mut self, _gpu: u32, engine: u32) -> Option<u32> {
+        if let EngineArchMode::Maxwell(ChipId::Gm206) = self.arch_mode {
+            return pre_gsp_boot::gm206_engine_runlist(engine);
+        }
         // GV100 PTOP device-info table (BAR0 0x22700, verified on physical 0000:b3:00.0):
         // - Runlist 0: GR0 (0x01), CE0 (0x09), CE1 (0x0a)
         // - Runlist 1: NVDEC0 (0x13)

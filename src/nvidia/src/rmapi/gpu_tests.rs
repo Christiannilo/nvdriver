@@ -3715,6 +3715,26 @@ fn wave8_wpr_info_three_tier_vram_pascal_uvm_and_ptop_discovery() {
     assert_eq!(ptop.entries_scanned, 4);
 }
 
+/// Every row of the recorded GM206 PTOP table (`target/ptop64-gm206.json`), keyed by the
+/// NV2080 engine type: GR0/CE0..CE2 from `RM_TYPES` cross-checked against the recorded
+/// GET_ENGINES_V2 reply; NVDEC0/NVENC0/SEC2 from the engine constants the GV100
+/// `engine_runlist` table already binds to those API codes.
+#[test]
+fn gm206_engine_runlist_serves_the_recorded_ptop_rows() {
+    use crate::gpu::legacy_hal::pre_gsp_boot::gm206_engine_runlist;
+    assert_eq!(gm206_engine_runlist(1), Some(0)); // GR0
+    assert_eq!(gm206_engine_runlist(0x9), Some(4)); // CE0
+    assert_eq!(gm206_engine_runlist(0xa), Some(5)); // CE1
+    assert_eq!(gm206_engine_runlist(0xb), Some(0)); // CE2 shares GR0's runlist: the 0xb0b5 wall
+    assert_eq!(gm206_engine_runlist(0x13), Some(1)); // NVDEC0
+    assert_eq!(gm206_engine_runlist(0x1b), Some(2)); // NVENC0
+    assert_eq!(gm206_engine_runlist(0x26), Some(3)); // SEC2
+                                                     // In the engines reply but with no PTOP row, plus unreported types.
+    assert_eq!(gm206_engine_runlist(0x22), None);
+    assert_eq!(gm206_engine_runlist(0x14), None);
+    assert_eq!(gm206_engine_runlist(0), None);
+}
+
 #[test]
 fn wave9_r620_resized_controls_and_multigen_gsp_ucode_names() {
     use crate::gpu::gsp_boot::GspFirmwareChipFamily;
