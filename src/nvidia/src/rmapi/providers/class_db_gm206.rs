@@ -1,10 +1,13 @@
 //! The class database of the GM206 (Maxwell 2), recorded from the original on silicon.
 //!
-//! The GV100 descriptors of [`super::class_db_gv100`] describe a different chip. Their
-//! post-sweep answer needs a display fuse this driver only reads on GV100
-//! (`gpu_needs_attach_registers` asks for `is_gv100`), so on a GM206 `class_stage()` was
-//! `None` and `NV0080_CTRL_CMD_GPU_GET_CLASSLIST_V2` answered `NV_ERR_NOT_SUPPORTED`
-//! (`0x56`), which stops every CUDA client during enumeration.
+//! The GV100 descriptors of [`super::class_db_gv100`] describe a different chip, and the
+//! Maxwell translation of them upstream added (`class_db::map_class_for_arch`) does not
+//! reproduce this GPU's answer either: measured 106 classes against the 101 stock
+//! 580.159.04 serves (see the `gv100_translation_gap` test below). When this was recorded
+//! the post-sweep answer also needed a display fuse this driver only read on GV100
+//! (`gpu_needs_attach_registers` asked for `is_gv100`; upstream now asks `is_pre_gsp()`),
+//! so `class_stage()` was `None` and `NV0080_CTRL_CMD_GPU_GET_CLASSLIST_V2` answered
+//! `NV_ERR_NOT_SUPPORTED` (`0x56`), which stops every CUDA client during enumeration.
 //!
 //! Provenance, recorded with nothing inferred: stock 580.159.04 on the GM206 (GeForce GTX
 //! 960, PCI `10de:1401` rev `a1`) in this repository's QEMU/KVM VFIO guest
@@ -102,5 +105,52 @@ mod tests {
             u32::from_le_bytes(short[0..4].try_into().unwrap()),
             SWEPT[0]
         );
+    }
+}
+
+#[cfg(test)]
+mod gv100_translation_gap {
+    //! The GV100 database translated to Maxwell by `class_db::map_class_for_arch` — the
+    //! upstream path, reachable on this chip since `gpu_needs_attach_registers` asks
+    //! `is_pre_gsp()` rather than `is_gv100()` — does not reproduce what stock
+    //! 580.159.04 answered on this GPU: 106 classes against the recorded 101, first
+    //! divergence at index 55. This test pins why `class_db_gm206` exists: serving the
+    //! translated list on a GM206 would hand CUDA a class list no original ever produced.
+    use super::super::class_db::{self, DisplayFuse, Stage};
+    use super::*;
+    extern crate std;
+    use std::vec::Vec;
+
+    fn dedup(it: impl Iterator<Item = (u32, u32)>) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut prev = 0u32;
+        for (cls, _) in it {
+            if cls != prev {
+                out.push(cls);
+                prev = cls;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_translated_gv100_list_is_not_the_recorded_one() {
+        // GM206: architecture `0x120`, implementation `0x06` (see `Gpu::is_gm206`).
+        let arch = [0x120u32, 0x06, 0x00];
+        let recorded: Vec<u32> = SWEPT.to_vec();
+        assert_eq!(recorded.len(), 101);
+
+        let present =
+            class_db::records_for_arch(arch, Stage::Swept(DisplayFuse { jtag: 0, fuse: 0 }));
+        let translated: Vec<u32> = dedup(present);
+        assert_eq!(translated.len(), 106);
+        assert_ne!(translated, recorded);
+
+        // Without the display fuse the translated list loses the OBJDISP/OBJHDA classes
+        // and still misses eleven classes this GPU does report.
+        let absent =
+            class_db::records_for_arch(arch, Stage::Swept(DisplayFuse { jtag: 0, fuse: 1 }));
+        let without_fuse: Vec<u32> = dedup(absent);
+        assert_eq!(without_fuse.len(), 97);
     }
 }
