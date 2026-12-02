@@ -6699,13 +6699,19 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                     ce_gm206::ce_all_caps(params)
                 } else {
                     match gpu.ce {
-                        CeState::Loaded(mapping) => {
-                            ce_all_caps_for_arch(gpu.arch(), gpu.active_nvlink_mask, &mapping, params)
-                        }
+                        CeState::Loaded(mapping) => ce_all_caps_for_arch(
+                            gpu.arch(),
+                            gpu.active_nvlink_mask,
+                            &mapping,
+                            params,
+                        ),
                         CeState::Unknown => match CeMapping::default_for_arch(gpu.arch()) {
-                            Some(mapping) => {
-                                ce_all_caps_for_arch(gpu.arch(), gpu.active_nvlink_mask, &mapping, params)
-                            }
+                            Some(mapping) => ce_all_caps_for_arch(
+                                gpu.arch(),
+                                gpu.active_nvlink_mask,
+                                &mapping,
+                                params,
+                            ),
                             None => status::NOT_SUPPORTED,
                         },
                         CeState::NotLoaded => status::NOT_SUPPORTED,
