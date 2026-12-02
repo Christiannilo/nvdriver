@@ -6137,3 +6137,50 @@ fn first_subdevice_for_gpu_matches_gpu_id_zero_exactly() {
         Some(0x2081)
     );
 }
+
+/// Parity probe, upstream #286 vs the GTX 960 recording (`providers::ce_gm206`): Maxwell
+/// has no PCE2LCE crossbar at `0x104040`, so the register decode never sees GM206's real
+/// CE topology and `default_for_arch([0x120, 6, _])` answers `present=0x05` as a guess,
+/// while the recording is the 136 measured bytes of stock 580.159.04. The pinned byte
+/// diff is what says whether the `is_gm206()` arm earns its place — not an opinion. If
+/// the two ever become identical, this test documents that the local arm is redundant.
+#[test]
+fn ce_gm206_recording_parity_against_upstream_default() {
+    use crate::rmapi::providers::ce_gm206;
+    let arch = [0x120, 6, 0];
+    let mut recording = [0u8; 136];
+    let st_rec = ce_gm206::ce_all_caps(&mut recording);
+    let mapping = CeMapping::default_for_arch(arch).expect("Maxwell2 default mapping");
+    let mut upstream = [0u8; 136];
+    let st_up = ce_all_caps_for_arch(arch, 0, &mapping, &mut upstream);
+    let mut diffs: Vec<usize> = Vec::new();
+    for (i, (a, b)) in recording.iter().zip(upstream.iter()).enumerate() {
+        if a != b {
+            diffs.push(i);
+        }
+    }
+    std::println!(
+        "ce parity: status recording={st_rec:?} upstream={st_up:?}; differing bytes {} of 136",
+        diffs.len()
+    );
+    for &i in diffs.iter().take(8) {
+        std::println!(
+            "  byte {i}: recording 0x{:02x} vs upstream-default 0x{:02x}",
+            recording[i],
+            upstream[i]
+        );
+    }
+    assert_eq!(st_rec, status::OK);
+    assert_eq!(st_up, status::OK);
+    // Pinned measurement (2026-12-02, probe run on the rebased tree): exactly three of the
+    // 136 bytes differ. byte 128 is the present mask — the recording says CE0+CE1+CE2
+    // (0x07, matching the three CE chains of the PTOP dump on this GTX 960) while the
+    // upstream Maxwell2 default answers 0x05 (CE0+CE2). bytes 2..3 carry 0x0360 where the
+    // default leaves zero. A refactor that drops the `is_gm206()` arm loses these bytes.
+    assert_eq!(diffs, std::vec![2, 3, 128]);
+    assert_eq!(recording[128], 0x07, "recording: CE0+CE1+CE2 present");
+    assert_eq!(
+        upstream[128], 0x05,
+        "upstream Maxwell2 default: CE0+CE2 only"
+    );
+}
