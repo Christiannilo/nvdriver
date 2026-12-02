@@ -3669,3 +3669,192 @@ fn compare_original_channel() {
          rmapi-implementation-notes.md 11.8"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Reproduction of the guest wall: `TRV ALLOC cls=0xb0b5 st=0x40`
+// (`CLASS_COPY_MAXWELL` under the channel returns NV_ERR_INVALID_STATE, stock
+// 580.159.04 answers status 0 — `cuctx-params-capture-stock.jsonl` seq 148 with
+// `paramsSize=0`). Both tests run the real `object_alloc` with the harness's
+// engine, whose runlist table matches the live one for GR0 (1) and COPY0 (9).
+// ---------------------------------------------------------------------------
+
+/// The stock sequence up to the copy object: compute first (seq 146, status 0),
+/// then the copy object with the empty parameter block (seq 148).
+fn guest_sequence_upto_copy(class_on: &dyn Fn(u32, u32) -> bool) -> (NvStatus, NvStatus) {
+    guest_sequence_upto_copy_with(class_on, &[], &[])
+}
+
+/// Same sequence with the parameter blocks `server::alloc` actually hands over: it
+/// sizes them with `resources::parameter_size(class, pointer_nonnull)` and never
+/// consults NVOS64's `paramsSize` (stock declared 0 for both allocs).
+fn guest_sequence_upto_copy_with(
+    class_on: &dyn Fn(u32, u32) -> bool,
+    compute_params: &[u8],
+    copy_params: &[u8],
+) -> (NvStatus, NvStatus) {
+    let mut table = Table::new();
+    let mut engine = RecordingEngine::default();
+    let resolver = Fixed {
+        space: SpaceInfo {
+            handle: 7,
+            space: VaSpace {
+                externally_owned: true,
+                ..VaSpace::DEVICE_DEFAULT
+            },
+            directory: Some(DIRECTORY),
+        },
+        memory: MemoryInfo {
+            size: 0x20_0000,
+            backing: Backing::Video {
+                offset: 0x7_eee0_0000,
+                bytes: 0x20_0000,
+                page: 0x20_0000,
+                pte_kind: 0,
+            },
+        },
+    };
+    engine.kernel.groups = 1;
+    assert_eq!(
+        table.group_alloc(
+            &mut engine,
+            &resolver,
+            &channel::GroupRequest {
+                client: 1,
+                handle: 0x10,
+                gpu: GPU,
+                va_mode: 2,
+                params: &group_params(0, 7, 0),
+                internal: &generated,
+            },
+        ),
+        status::OK
+    );
+    let mut params = ChannelParams {
+        error: 0,
+        gpfifo: 0x1_0006_4000,
+        flags: 0,
+        share: 0,
+        space: 0,
+        userd: 9,
+        userd_offset: 0x2_0000,
+    }
+    .bytes();
+    put(&mut params, 0x10, 0x1000);
+    engine.instances = 1;
+    assert_eq!(
+        table.channel_alloc(
+            &mut engine,
+            &resolver,
+            &|_| Some(1),
+            &mut channel::ChannelRequest {
+                class: channel::CLASS_CHANNEL,
+                client: 1,
+                handle: 0x20,
+                parent: 0x10,
+                parent_is_group: true,
+                va_mode: 0,
+                gpu: GPU,
+                admin: false,
+                owner: 1,
+                params: &mut params,
+                internal: &generated,
+            },
+        ),
+        status::OK
+    );
+    engine.instances = 0;
+    let compute = table.object_alloc(
+        &mut engine,
+        &resolver,
+        &channel::ObjectRequest {
+            client: 1,
+            handle: 0x30,
+            parent: 0x20,
+            class: channel::CLASS_COMPUTE_MAXWELL_B,
+            params: compute_params,
+            class_on,
+        },
+    );
+    let copy = table.object_alloc(
+        &mut engine,
+        &resolver,
+        &channel::ObjectRequest {
+            client: 1,
+            handle: 0x31,
+            parent: 0x20,
+            class: channel::CLASS_COPY_MAXWELL,
+            params: copy_params,
+            class_on,
+        },
+    );
+    (compute, copy)
+}
+
+/// `server::alloc` sizes the block with `parameter_size(class, pointer_nonnull=true)`
+/// (8 for `0xb0b5`, 16 for `0xb1c0`) and never consults NVOS64's `paramsSize`, which
+/// stock declared as 0 — so the guest passes 8 bytes here, not an empty block.
+#[test]
+fn repro_copy_object_alloc_zero_params() {
+    let (compute, copy) = guest_sequence_upto_copy_with(&|_, _| true, &[0; 16], &[0; 8]);
+    assert_eq!(compute, status::OK, "compute 0xb1c0 with zeroed params");
+    assert_eq!(
+        copy,
+        status::OK,
+        "copy 0xb0b5 with zeroed params returned {copy:?}"
+    );
+}
+
+/// The same block naming an engine whose runlist differs from the channel's: the guest
+/// reports 0x40 (INVALID_STATE), which is the wall in `TRV ALLOC cls=0xb0b5 st=0x40`.
+#[test]
+fn repro_copy_object_alloc_engine_on_other_runlist() {
+    // version 0 -> the field is a copy-engine index; index 2 selects CE2 (NV2080 type 11),
+    // which sits on a runlist other than the graphics one the compute object fixed.
+    let mut params = [0u8; 8];
+    params[4] = 2;
+    let (compute, copy) = guest_sequence_upto_copy_with(&|_, _| true, &[0; 16], &params);
+    assert_eq!(compute, status::OK, "compute 0xb1c0");
+    assert_eq!(
+        copy,
+        status::INVALID_STATE,
+        "copy 0xb0b5 with CE2 returned {copy:?} — the guest wall is 0x40"
+    );
+}
+
+/// With every class accepted, isolating `object_alloc` itself.
+#[test]
+fn repro_copy_object_alloc_under_channel() {
+    let (compute, copy) = guest_sequence_upto_copy(&|_, _| true);
+    assert_eq!(compute, status::OK, "compute 0xb1c0 under the channel");
+    assert_eq!(
+        copy,
+        status::OK,
+        "copy 0xb0b5 returned {copy:?} — the guest reports 0x40 (INVALID_STATE)"
+    );
+}
+
+/// With the class database the guest really uses: the translated GV100 list
+/// for the GM206 (`records_for_arch`, 106 classes) and the display fuse of the
+/// running GPU.
+#[test]
+fn repro_copy_object_alloc_translated_class_db() {
+    let arch = [0x120u32, 0x06, 0x00];
+    let class_on = move |class: u32, descriptor: u32| {
+        super::providers::class_db::records_for_arch(
+            arch,
+            super::providers::class_db::Stage::Swept(DisplayFuse { jtag: 0, fuse: 1 }),
+        )
+        .any(|record| record == (class, descriptor))
+    };
+    let (compute, copy) = guest_sequence_upto_copy(&class_on);
+    assert_eq!(
+        compute,
+        status::OK,
+        "compute 0xb1c0 with the translated list"
+    );
+    assert_eq!(
+        copy,
+        status::OK,
+        "copy 0xb0b5 returned {copy:?} — the guest reports 0x40 (INVALID_STATE)"
+    );
+}
