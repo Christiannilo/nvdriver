@@ -4750,6 +4750,11 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
             },
             // An object without a GPU behind it.
             Kind::ConfidentialCompute => return status::INVALID_OBJECT,
+            // Stock 580.159.04 answers ADDR_SPACE_FBMEM for a GPFIFO channel handle
+            // (cuctx-stock-sequence.md seq 143: class 0xb06f, flags 0x0, type 2) and never
+            // NOT_SUPPORTED on any of the 40 queries of the capture; libcuda asks this of
+            // the channel itself while building the context.
+            Kind::Channel => memory::ADDR_SPACE_FBMEM,
             _ => return status::NOT_SUPPORTED,
         };
         put(params, 8, kind);

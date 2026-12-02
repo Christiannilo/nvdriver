@@ -660,14 +660,25 @@ impl<const C: usize, const R: usize, A: RmAlloc> ControlNode<C, R, A> {
             },
             // Maxwell (`0xb06f`) / Pascal (`0xc06f`) pre-Volta CUDA maps the channel handle
             // directly via NV_ESC_RM_MAP_MEMORY to get its BAR1 USERD doorbell page.
-            Kind::Channel => match self.classes.channels.channel_userd(client, handle) {
-                Some((gpu, userd)) if userd != 0 => memory::Object {
+            Kind::Channel => {
+                let Some(channel) = self.classes.channels.channel(client, handle) else {
+                    return status::NOT_SUPPORTED;
+                };
+                // Maxwell/Pascal allocate the BAR1 USERD slot themselves, so `userd` is the
+                // slot itself (`ChId * USERD_BYTES`): for ChId 0 it is legitimately 0, and
+                // rejecting it here would deny every first channel its doorbell page. Zero
+                // only means "the client's memory was freed" when `userd_memory != 0`.
+                let established = channel.userd != 0 || channel.userd_memory == 0;
+                if !established {
+                    return status::NOT_SUPPORTED;
+                }
+                memory::Object {
                     client,
                     handle,
-                    gpu,
+                    gpu: channel.gpu,
                     size: 0x1000,
                     backing: Backing::Video {
-                        offset: userd & !0x1ff,
+                        offset: channel.userd & !0x1ff,
                         bytes: 0x1000,
                         page: 0x1000,
                         pte_kind: 0,
@@ -675,9 +686,8 @@ impl<const C: usize, const R: usize, A: RmAlloc> ControlNode<C, R, A> {
                     },
                     p2p: 0,
                     duped: false,
-                },
-                _ => return status::NOT_SUPPORTED,
-            },
+                }
+            }
             Kind::Device | Kind::Subdevice => return status::INVALID_OBJECT_PARENT,
             // A class without a CPU mapping.
             _ => return status::NOT_SUPPORTED,
