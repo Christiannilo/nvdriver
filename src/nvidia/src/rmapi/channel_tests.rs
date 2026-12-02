@@ -3710,6 +3710,7 @@ fn guest_sequence_upto_copy_with(
                 bytes: 0x20_0000,
                 page: 0x20_0000,
                 pte_kind: 0,
+                scatter_id: 0,
             },
         },
     };
