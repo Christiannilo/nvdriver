@@ -1866,6 +1866,7 @@ fn boot_maxwell_pascal_pre_gsp(
         raw_vram_bytes,
         unsafe { nv_rs_vram_limit_mb() },
     );
+
     // Opt-in PCIe link-speed override (Gen1->Gen2/Gen3 for P104-100/P106-100/CMP 100-100, #168).
     let req_gen = unsafe { nv_rs_force_pcie_gen() };
     if let Some(target) = nv_rs_core::gpu::pcie_bif::PcieSpeed::from_raw(req_gen as u8) {
@@ -1878,7 +1879,16 @@ fn boot_maxwell_pascal_pre_gsp(
             });
         }
     }
-    let _pmc_enable = guard.read(0x0000_0200).unwrap_or(0);
+    // NV_PMC_ENABLE HOST (bit 8): stock has it set before KernelFifo loads (the fifo
+    // bring-up refuses without it, `fifo_bringup::run` -> STAGE_HOST_DISABLED). Without
+    // it the whole PRI module behind 0x2100..0x2a30 answers `0xbad0da00` (bus fault) and
+    // every runlist submit spins its PENDING poll into NV_ERR_TIMEOUT (corrida 3 diag:
+    // PMC=0xc0012020, PFIFO regs all 0xbad0da00). OR it in like the original's mcEnable.
+    let pmc_enable = guard.read(0x0000_0200).unwrap_or(0);
+    if pmc_enable & 0x100 == 0 {
+        let _ = guard.write(0x0000_0200, pmc_enable | 0x100);
+        unsafe { nv_rs_os_busy_us(10) };
+    }
     let _ptop = pre_gsp_boot::parse_ptop_device_info(|reg| guard.read(reg).ok());
 
     // 1. ACR bootstrap plan (`_nv016915rm` GM10X unsupported, `_nv016827rm` GM20X PMU,
