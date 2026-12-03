@@ -6848,6 +6848,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                     // The GM206 recording of `providers::gr_gm206`; the translated GV100
                     // values below are wrong for this chip, not merely unavailable.
                     gr_gm206::gr_info(params, self.nested)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => gr_info_for_arch(gpu.arch(), fs, params, self.nested),
@@ -6871,6 +6877,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                     // The GM206 recording of `providers::gr_gm206`: its header is not
                     // what the GV100 loop over floorsweeping builds (8 SMs, not 16).
                     gr_gm206::global_sm_order(params)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => gr_global_sm_order_for_arch(gpu.arch(), fs, params),
@@ -6918,6 +6930,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if gpu.is_gm206_recorded() {
                     // Recorded active GPC mask of `providers::gr_gm206`.
                     gr_gm206::gpc_mask(params)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => {
@@ -6933,6 +6951,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if gpu.is_gm206_recorded() {
                     // Recorded: only the 4-byte block is accepted, and it answers `GPC_MASK`.
                     gr_gm206::gpc_info(params)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => {
@@ -6948,6 +6972,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if gpu.is_gm206_recorded() {
                     // Recorded: never raises in the probed range; gpcId 2..=8 answer `0x0`.
                     gr_gm206::tpc_info(params)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => {
@@ -7001,6 +7031,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if gpu.is_gm206_recorded() {
                     // Recorded per-GPC TPC masks of `providers::gr_gm206`.
                     gr_gm206::tpc_mask(params)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => {
@@ -7022,6 +7058,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if gpu.is_gm206_recorded() {
                     // The GV100 query loop over the recorded GM206 floorsweeping.
                     gr_gm206::fs_info(params)
+                } else if gpu.is_gm206() {
+                    // An unverified GM206 board: no recording of its units, and the
+                    // floorsweeping probe below is GV100-derived register decoding (#338).
+                    // Until a recording for this board exists, report NOT_SUPPORTED rather
+                    // than another board's topology.
+                    status::NOT_SUPPORTED
                 } else {
                     match &gpu.gr_fs {
                         Some(fs) => grmgr_fs_info(fs, params),
@@ -7393,6 +7435,11 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                     // Recorded: same range as GV100, but the value is 0x4 — not a TPC mask.
                     return gr_gm206::zcull_mask(params);
                 }
+                if gpu.is_gm206() {
+                    // Unverified GM206 board: the GV100 default below is another board's
+                    // topology (#338); a GTX 950 gets NOT_SUPPORTED instead.
+                    return status::NOT_SUPPORTED;
+                }
                 let fs = gpu.gr_fs.unwrap_or(GrFloorsweeping {
                     gpc_mask: 0x3f,
                     tpc_masks: [0x7f, 0x7f, 0x7f, 0x7f, 0x3f, 0x3f, 0, 0],
@@ -7413,6 +7460,11 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if gpu.is_gm206_recorded() {
                     // Recorded: 0xf / 0x0 in range, boundary at gpcId 6 — not GV100's 0x7 at 2.
                     return gr_gm206::zcull_pes_info(params);
+                }
+                if gpu.is_gm206() {
+                    // Unverified GM206 board: PES per GPC is not in `GrFloorsweeping`, so the
+                    // fixed GV100 `0x7` below would be another board's answer (#338).
+                    return status::NOT_SUPPORTED;
                 }
                 let fs = gpu.gr_fs.unwrap_or(GrFloorsweeping {
                     gpc_mask: 0x3f,

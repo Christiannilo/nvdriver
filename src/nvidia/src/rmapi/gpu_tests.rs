@@ -3173,8 +3173,10 @@ fn status_code_escape_tracks_adapter_state() {
 }
 
 /// #338 (CodeRabbit topology finding): the recorded GM206 answers are selected by *device*,
-/// not by die. The same boot0 `(0x120, 0x06)` on another board must reach the attach-time
-/// `gr_fs` path (or `NOT_SUPPORTED`), never the GTX 960's active units.
+/// not by die. The same boot0 `(0x120, 0x06)` on another board gets `NOT_SUPPORTED` for
+/// every topology control -- recorded answers, the GV100 defaults and even the injected
+/// `gr_fs` state (whose populate path is GV100-derived register decoding) are all other
+/// boards' topology until a recording for this board exists.
 #[test]
 fn gm206_recorded_answers_follow_the_attached_board_not_the_die() {
     use super::providers::gr_gm206;
@@ -3236,9 +3238,22 @@ fn gm206_recorded_answers_follow_the_attached_board_not_the_die() {
         ctrl(&mut node, CMD_GRMGR_FS_INFO, subdevice, &mut fs),
         status::NOT_SUPPORTED.0
     );
+    // The two arms that fall back to a GV100 default (ZCULL `unwrap_or`, PES fixed `0x7`)
+    // must not serve that default to an unrecorded GM206 either.
+    let mut zcull = std::vec![0xffu8; 8];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_ZCULL_MASK, subdevice, &mut zcull),
+        status::NOT_SUPPORTED.0
+    );
+    let mut pes = std::vec![0xffu8; 8];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_PES_MASK, subdevice, &mut pes),
+        status::NOT_SUPPORTED.0
+    );
 
-    // The same board WITH attach-time floorsweeping: its own state answers, and the answer
-    // is not the GTX 960's recorded GPC mask (0x5 was never recorded anywhere).
+    // The same board WITH injected floorsweeping: still NOT_SUPPORTED. The probe that
+    // would populate `gr_fs` is GV100-derived register decoding (node.rs), unverified for
+    // a GTX 950, so `gr_fs` state does not make the topology verified either (#338 round 2).
     let mut node = Box::new(Node::new());
     node.gpus
         .add(gm206_board(
@@ -3260,9 +3275,15 @@ fn gm206_recorded_answers_follow_the_attached_board_not_the_die() {
     let mut gpc = std::vec![0xffu8; 24];
     assert_eq!(
         ctrl(&mut node, CMD_GR_GPC_MASK, subdevice, &mut gpc),
-        status::OK.0
+        status::NOT_SUPPORTED.0
     );
-    assert_eq!(word(&gpc, 0x10), 0x5);
+    let mut pes = std::vec![0xffu8; 8];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_PES_MASK, subdevice, &mut pes),
+        status::NOT_SUPPORTED.0
+    );
+    // Buffer untouched: never the recorded GTX 960 answer either.
+    assert_eq!(word(&gpc, 0x10), 0xffff_ffff);
     assert_ne!(word(&gpc, 0x10), gr_gm206::GPC_MASK);
 }
 
