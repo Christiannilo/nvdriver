@@ -3172,6 +3172,138 @@ fn status_code_escape_tracks_adapter_state() {
     assert_eq!(query(&mut node, 0, 0xb3, 0), (0, status::OK.0));
 }
 
+/// #338 (CodeRabbit topology finding): the recorded GM206 answers are selected by *device*,
+/// not by die. The same boot0 `(0x120, 0x06)` on another board must reach the attach-time
+/// `gr_fs` path (or `NOT_SUPPORTED`), never the GTX 960's active units.
+#[test]
+fn gm206_recorded_answers_follow_the_attached_board_not_the_die() {
+    use super::providers::gr_gm206;
+
+    // The die predicate still matches every GM206; only the recorded board earns the
+    // recording. GTX 950-style facts: identical boot0, another device.
+    let gtx960 = GpuFacts::new(0x1260_00a1, 0x1401_10de, 0x3202_1462, 0xa1);
+    let gtx950 = GpuFacts::new(0x1260_00a1, 0x1402_10de, 0x3202_1462, 0xa1);
+    assert!(gtx960.is_gm206() && gtx960.is_gm206_recorded());
+    assert!(gtx950.is_gm206());
+    assert!(!gtx950.is_gm206_recorded());
+    assert!(!v100(0).facts.unwrap().is_gm206_recorded());
+
+    // A GM206 board without its own recording and without attach-time floorsweeping: the
+    // topology controls answer NOT_SUPPORTED instead of the recorded units.
+    let mut node = Box::new(Node::new());
+    node.gpus.add(gm206_board(0x1402, None)).unwrap();
+    node.gpu_open(0).unwrap();
+    let who = caller(0, false, 1);
+    let client = root(&mut node, &who);
+    let block = device_block(client);
+    let (res, device) = alloc(&mut node, &who, client, CLASS_DEVICE, &block);
+    assert_eq!(res, 0);
+    let (res_sub, subdevice) = alloc(&mut node, &who, device, CLASS_SUBDEVICE, &[0; 4]);
+    assert_eq!(res_sub, 0);
+
+    let ctrl = |node: &mut Node, cmd: u32, object: u32, params: &mut Vec<u8>| -> u32 {
+        let mut req = [0u8; 0x20];
+        req[0..4].copy_from_slice(&client.to_le_bytes());
+        req[4..8].copy_from_slice(&object.to_le_bytes());
+        req[8..12].copy_from_slice(&cmd.to_le_bytes());
+        let ptr: u64 = if params.is_empty() { 0 } else { 0x1000 };
+        req[16..24].copy_from_slice(&ptr.to_le_bytes());
+        req[24..28].copy_from_slice(&(params.len() as u32).to_le_bytes());
+        let call = Call {
+            caller: who,
+            escape: escape::RM_CONTROL,
+            control_node: true,
+        };
+        let (rc, top) = escape_call(node, &call, &req, params);
+        assert_eq!(rc, 0);
+        word(&top, 28)
+    };
+
+    // The size gate before the dispatch is exact: 24 B, 9_240 B and 1_928 B per the 580
+    // export table (`control_size_matches`), not the arm's own minimum.
+    let mut gpc = std::vec![0xffu8; 24];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_GPC_MASK, subdevice, &mut gpc),
+        status::NOT_SUPPORTED.0
+    );
+    let mut order = std::vec![0xffu8; 9_240];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_GLOBAL_SM_ORDER, subdevice, &mut order),
+        status::NOT_SUPPORTED.0
+    );
+    let mut fs = std::vec![0xffu8; 1_928];
+    assert_eq!(
+        ctrl(&mut node, CMD_GRMGR_FS_INFO, subdevice, &mut fs),
+        status::NOT_SUPPORTED.0
+    );
+
+    // The same board WITH attach-time floorsweeping: its own state answers, and the answer
+    // is not the GTX 960's recorded GPC mask (0x5 was never recorded anywhere).
+    let mut node = Box::new(Node::new());
+    node.gpus
+        .add(gm206_board(
+            0x1402,
+            Some(GrFloorsweeping {
+                gpc_mask: 0x5,
+                tpc_masks: [0x3, 0x3, 0, 0, 0, 0, 0, 0],
+            }),
+        ))
+        .unwrap();
+    node.gpu_open(0).unwrap();
+    let who = caller(0, false, 1);
+    let client = root(&mut node, &who);
+    let block = device_block(client);
+    let (res, device) = alloc(&mut node, &who, client, CLASS_DEVICE, &block);
+    assert_eq!(res, 0);
+    let (res_sub, subdevice) = alloc(&mut node, &who, device, CLASS_SUBDEVICE, &[0; 4]);
+    assert_eq!(res_sub, 0);
+    let mut gpc = std::vec![0xffu8; 24];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_GPC_MASK, subdevice, &mut gpc),
+        status::OK.0
+    );
+    assert_eq!(word(&gpc, 0x10), 0x5);
+    assert_ne!(word(&gpc, 0x10), gr_gm206::GPC_MASK);
+}
+
+/// The recorded board's shape, parameterized by device and attach-time floorsweeping so a
+/// second GM206 board can be probed against the same recording.
+fn gm206_board(device: u16, gr_fs: Option<GrFloorsweeping>) -> Gpu {
+    let mut facts = GpuFacts::new(
+        0x1260_00a1,
+        ((device as u32) << 16) | 0x10de,
+        0x3202_1462,
+        0xa1,
+    );
+    facts.gr_fs = gr_fs;
+    Gpu {
+        card: CardInfo {
+            valid: 0,
+            pci_info: PciInfo {
+                domain: 0,
+                bus: 0x29,
+                slot: 0,
+                function: 0,
+                vendor_id: 0x10de,
+                device_id: device,
+            },
+            gpu_id: 0x2900,
+            interrupt_line: 0x29,
+            reg_address: 0x1200_0000,
+            reg_size: 0x100_0000,
+            fb_address: 0x4100_0000,
+            fb_size: 0x8000_0000,
+            minor_number: 0,
+            dev_name: [0; 10],
+        },
+        extra: 0,
+        excluded: false,
+        attached: None,
+        facts: Some(facts),
+        opens: 0,
+    }
+}
+
 #[test]
 fn gm206_class_list_serves_the_recording_and_leaves_gv100_alone() {
     use super::providers::class_db_gm206;
