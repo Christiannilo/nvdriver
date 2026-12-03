@@ -3282,9 +3282,29 @@ fn gm206_recorded_answers_follow_the_attached_board_not_the_die() {
         ctrl(&mut node, CMD_GR_PES_MASK, subdevice, &mut pes),
         status::NOT_SUPPORTED.0
     );
-    // Buffer untouched: never the recorded GTX 960 answer either.
+    // All five controls, same as without gr_fs (CodeRabbit round-3 coverage ask).
+    let mut order = std::vec![0xffu8; 9_240];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_GLOBAL_SM_ORDER, subdevice, &mut order),
+        status::NOT_SUPPORTED.0
+    );
+    let mut fs = std::vec![0xffu8; 1_928];
+    assert_eq!(
+        ctrl(&mut node, CMD_GRMGR_FS_INFO, subdevice, &mut fs),
+        status::NOT_SUPPORTED.0
+    );
+    let mut zcull = std::vec![0xffu8; 8];
+    assert_eq!(
+        ctrl(&mut node, CMD_GR_ZCULL_MASK, subdevice, &mut zcull),
+        status::NOT_SUPPORTED.0
+    );
+    // Every buffer untouched: never a recorded or translated answer either.
     assert_eq!(word(&gpc, 0x10), 0xffff_ffff);
     assert_ne!(word(&gpc, 0x10), gr_gm206::GPC_MASK);
+    assert_eq!(word(&pes, 0), 0xffff_ffff);
+    assert_eq!(word(&order, 0), 0xffff_ffff);
+    assert_eq!(word(&fs, 0), 0xffff_ffff);
+    assert_eq!(word(&zcull, 0), 0xffff_ffff);
 }
 
 /// The recorded board's shape, parameterized by device and attach-time floorsweeping so a
